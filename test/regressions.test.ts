@@ -1,5 +1,5 @@
 import { describe, it } from '@paulmillr/jsbt/test.js';
-import { deepStrictEqual as eql, throws } from 'node:assert';
+import { deepStrictEqual as eql, rejects, throws } from 'node:assert';
 import { numberToBytesBE, schnorr, secp } from './secp256k1.helpers.ts';
 
 const { p: P, n: N } = secp.Point.CURVE();
@@ -24,6 +24,18 @@ describe('golf regressions', () => {
     }
     eql(hexToBytes(''), Uint8Array.of());
     throws(() => hexToBytes('abc'), RangeError); // odd length
+  });
+
+  it('randomBytes validates length instead of relying on Uint8Array coercion', () => {
+    const { randomBytes } = secp.etc;
+    eql(randomBytes().length, 32);
+    eql(randomBytes(undefined).length, 32);
+    eql(randomBytes(0).length, 0);
+    eql(randomBytes(16).length, 16);
+    for (const len of [NaN, 0.5, 2.5, -1, Infinity, 2 ** 53])
+      throws(() => randomBytes(len), RangeError);
+    for (const len of [null, '', '16', true, {}, [16], new ArrayBuffer(16), 16n] as any[])
+      throws(() => randomBytes(len), TypeError);
   });
 
   it('Point.fromBytes handles every SEC1 branch strictly', () => {
@@ -204,6 +216,177 @@ describe('golf regressions', () => {
     throws(() => secp.sign(msg, sk, { extraEntropy: 'nope' as any }), TypeError);
   });
 
+  it('ECDSA options ignore Object.prototype pollution', async () => {
+    const key = numberToBytesBE(12n);
+    const msg = Uint8Array.of(1, 2, 3);
+    const pk = secp.getPublicKey(key);
+    const sig = secp.sign(msg, key);
+    const rec = secp.sign(msg, key, { format: 'recovered' });
+    const inherited = {
+      lowS: false,
+      prehash: false,
+      format: 'der',
+      extraEntropy: true,
+      isCompressed: false,
+    };
+    const fields = Object.keys(inherited);
+    const previous = fields.map((field) =>
+      Object.getOwnPropertyDescriptor(Object.prototype, field)
+    );
+    for (const [field, value] of Object.entries(inherited))
+      Object.defineProperty(Object.prototype, field, { configurable: true, writable: true, value });
+    let signing: Promise<Uint8Array>;
+    let verifying: Promise<boolean>;
+    let recovering: Promise<Uint8Array>;
+    try {
+      eql(secp.sign(msg, key), sig);
+      eql(secp.verify(sig, msg, pk), true);
+      eql(secp.recoverPublicKey(rec, msg), pk);
+      signing = secp.signAsync(msg, key);
+      verifying = secp.verifyAsync(sig, msg, pk);
+      recovering = secp.recoverPublicKeyAsync(rec, msg);
+    } finally {
+      for (let i = 0; i < fields.length; i++) {
+        if (previous[i]) Object.defineProperty(Object.prototype, fields[i], previous[i]!);
+        else delete (Object.prototype as Record<string, unknown>)[fields[i]];
+      }
+    }
+    eql(await signing, sig);
+    eql(await verifying, true);
+    eql(await recovering, pk);
+    eql(secp.sign(msg, key, Object.create(null)), sig);
+  });
+
+  it('ECDSA options: inherited keys throw unless from Object.prototype; any object realm', async () => {
+    const vm = await import('node:vm');
+    const key = numberToBytesBE(12n);
+    const msg = Uint8Array.of(1, 2, 3);
+    const pk = secp.getPublicKey(key);
+    const sig = secp.sign(msg, key);
+    const rec = secp.sign(msg, key, { format: 'recovered' });
+    const unhashed = secp.sign(msg.slice(), key, { prehash: false, format: 'recovered' });
+    const own = /option must be an own property/;
+    // (b) inherited from a non-Object.prototype object -> TypeError, for every option key
+    for (const k of ['lowS', 'prehash', 'format', 'extraEntropy'] as const) {
+      const o = Object.create({ [k]: undefined });
+      throws(() => secp.sign(msg, key, o), own);
+      await rejects(() => secp.signAsync(msg, key, o), own);
+      throws(() => secp.verify(sig, msg, pk, o), own);
+      await rejects(() => secp.verifyAsync(sig, msg, pk, o), own);
+      throws(() => secp.recoverPublicKey(rec, msg, o), own);
+      await rejects(() => secp.recoverPublicKeyAsync(rec, msg, o), own);
+    }
+    const ic = Object.create({ isCompressed: false });
+    throws(() => secp.recoverPublicKey(rec, msg, ic), own);
+    await rejects(() => secp.recoverPublicKeyAsync(rec, msg, ic), own);
+    // polluted intermediate prototype also throws
+    class Base {}
+    (Base.prototype as any).lowS = false;
+    throws(() => secp.sign(msg, key, new Base() as any), own);
+    // class prototype getter throws
+    class Getter {
+      get prehash() {
+        return false;
+      }
+    }
+    throws(() => secp.sign(msg, key, new Getter() as any), own);
+    // (c) class instance with own fields: honoured
+    class Opts {
+      prehash = false;
+      format = 'recovered' as const;
+    }
+    eql(secp.sign(msg.slice(), key, new Opts()), unhashed);
+    class RecOpts {
+      isCompressed = false;
+    }
+    eql(secp.recoverPublicKey(rec, msg, new RecOpts()), secp.getPublicKey(key, false));
+    eql(await secp.recoverPublicKeyAsync(rec, msg, new RecOpts()), secp.getPublicKey(key, false));
+    // (d) other-realm object: honoured
+    const foreign = vm.runInNewContext('({ prehash: false, format: "recovered" })');
+    eql(secp.sign(msg.slice(), key, foreign), unhashed);
+    eql(await secp.signAsync(msg.slice(), key, foreign), unhashed);
+    eql(secp.verify(sig, msg, pk, vm.runInNewContext('({ lowS: true })')), true);
+    // exotic built-ins (any realm) are not empty option bags
+    for (const o of [
+      new Date(),
+      new Map(),
+      new Set(),
+      /x/,
+      new Error('x'),
+      Promise.resolve(),
+      Object(1),
+      Object('s'),
+      new ArrayBuffer(1),
+      (function () {
+        return arguments;
+      })(),
+      vm.runInNewContext('new Map()'),
+    ]) {
+      throws(() => secp.sign(msg.slice(), key, o as any), TypeError);
+      throws(() => secp.verify(sig, msg, pk, o as any), TypeError);
+    }
+    // (e) null-prototype object with own fields: honoured
+    const nullProto = Object.assign(Object.create(null), { prehash: false, format: 'recovered' });
+    eql(secp.sign(msg.slice(), key, nullProto), unhashed);
+    eql(await secp.verifyAsync(unhashed, msg, pk, nullProto), true);
+    // own getter is fine
+    eql(
+      secp.sign(msg.slice(), key, {
+        get prehash() {
+          return false;
+        },
+        format: 'recovered',
+      }),
+      unhashed
+    );
+  });
+
+  it('ECDSA option flags require booleans and options require an object', async () => {
+    const key = numberToBytesBE(12n);
+    const msg = Uint8Array.of(1, 2, 3);
+    const pk = secp.getPublicKey(key);
+    const rec = secp.sign(msg, key, { format: 'recovered' });
+    const sig = rec.subarray(1);
+    for (const value of [null, 0, '', 'false', 1, []]) {
+      const prehash = { prehash: value as unknown as boolean };
+      const lowS = { lowS: value as unknown as boolean };
+      const compression = { isCompressed: value as unknown as boolean };
+      throws(() => secp.sign(msg, key, prehash), TypeError);
+      await rejects(() => secp.signAsync(msg, key, lowS), TypeError);
+      throws(() => secp.verify(sig, msg, pk, lowS), TypeError);
+      await rejects(() => secp.verifyAsync(sig, msg, pk, prehash), TypeError);
+      throws(() => secp.recoverPublicKey(rec, msg, compression), TypeError);
+      await rejects(() => secp.recoverPublicKeyAsync(rec, msg, compression), TypeError);
+    }
+    for (const opts of [null, [], Uint8Array.of(), 'false', false, 1] as any[]) {
+      throws(() => secp.sign(msg, key, opts), /expected valid options object/);
+      await rejects(() => secp.verifyAsync(sig, msg, pk, opts), /expected valid options object/);
+    }
+    eql(secp.sign(msg, key, { prehash: undefined, lowS: undefined }), sig);
+    eql(secp.recoverPublicKey(rec, msg, { isCompressed: false }), secp.getPublicKey(key, false));
+  });
+
+  it('ECDH safe multiplication starts both accumulators at the identity', () => {
+    const { Point } = secp;
+    const add = Point.prototype.add;
+    const key = numberToBytesBE(12n);
+    for (const scalar of [3n, 5n, 19n]) {
+      const peer = Point.BASE.multiply(scalar);
+      const expected = peer.multiply(12n, false).toBytes();
+      let fromIdentity = 0;
+      Point.prototype.add = function (other) {
+        if (this.is0()) fromIdentity++;
+        return add.call(this, other);
+      };
+      try {
+        eql(secp.getSharedSecret(key, peer.toBytes()), expected);
+        eql(fromIdentity, 2);
+      } finally {
+        Point.prototype.add = add;
+      }
+    }
+  });
+
   it('ECDSA signature parsing requires a real Uint8Array', () => {
     const sk = secp.utils.randomSecretKey();
     const msg = new Uint8Array(32).fill(7);
@@ -237,6 +420,42 @@ describe('golf regressions', () => {
     throws(() => secp.recoverPublicKey(sigRec, numberToBytesBE(5n), { prehash: false }));
   });
 
+  it('argument errors use the TypeError / RangeError split and name the cause', async () => {
+    const sk = secp.utils.randomSecretKey();
+    const msg = new Uint8Array(32).fill(7);
+    const pub = secp.getPublicKey(sk);
+    const sig = secp.sign(msg, sk);
+    const sigObj = secp.Signature.fromBytes(sig);
+    // non-bigint scalar is a type problem, not "out of range"
+    throws(
+      () => secp.Point.BASE.multiply(5 as any),
+      new TypeError('bad number: expected bigint, got number')
+    );
+    throws(() => new secp.Signature(1 as any, 2n), TypeError);
+    throws(() => secp.Point.BASE.multiply(0n), new RangeError('bad number: out of range'));
+    // identity is reported as a point problem
+    const zeroErr = { name: 'RangeError', message: /bad point: ZERO/ };
+    throws(() => secp.Point.ZERO.toBytes(), zeroErr);
+    throws(() => secp.Point.ZERO.assertValidity(), zeroErr);
+    throws(() => secp.Point.BASE.subtract(secp.Point.BASE).toHex(), zeroErr);
+    const sigRec = concatBytes(
+      Uint8Array.of(0),
+      numberToBytesBE(secp.Point.BASE.x),
+      numberToBytesBE(5n)
+    );
+    throws(() => secp.recoverPublicKey(sigRec, numberToBytesBE(5n), { prehash: false }), zeroErr);
+    // wrong ECDSA signature length is a RangeError, like Schnorr and every other length check
+    throws(() => secp.verify(sig.subarray(1), msg, pub), RangeError);
+    throws(() => secp.Signature.fromBytes(sig, 'recovered'), RangeError);
+    await rejects(() => secp.verifyAsync(sig.subarray(1), msg, pub), RangeError);
+    // Signature instance where bytes are expected: same TypeError with the hint on every path
+    const useBytes = { name: 'TypeError', message: /use \.toBytes\(\)/ };
+    throws(() => secp.verify(sigObj as any, msg, pub), useBytes);
+    await rejects(() => secp.verifyAsync(sigObj as any, msg, pub), useBytes);
+    throws(() => secp.recoverPublicKey(sigObj as any, msg), useBytes);
+    throws(() => secp.Signature.fromBytes(sigObj as any), useBytes);
+  });
+
   it('schnorr verify bounds the 32-byte public key to x in [1, p-1]', () => {
     const sk = secp.utils.randomSecretKey();
     const pk = schnorr.getPublicKey(sk);
@@ -249,5 +468,73 @@ describe('golf regressions', () => {
     const flip = pk.slice();
     flip[31] ^= 1;
     eql(schnorr.verify(sig, msg, flip), false); // challenge is bound to the exact key bytes
+  });
+
+  it('positional boolean parameters require real booleans', () => {
+    const key = numberToBytesBE(12n);
+    const peer = secp.getPublicKey(numberToBytesBE(13n));
+    const P = secp.Point.BASE;
+    for (const value of [null, 0, 1, '', 'false', [], {}] as any[]) {
+      throws(() => secp.getPublicKey(key, value), TypeError);
+      throws(() => secp.getSharedSecret(key, peer, value), TypeError);
+      throws(() => P.toBytes(value), TypeError);
+      throws(() => P.toHex(value), TypeError);
+      throws(() => P.multiply(3n, value), TypeError);
+      throws(() => secp.utils.isValidPublicKey(peer, value), TypeError);
+    }
+    // undefined still means the default (compressed)
+    eql(secp.getPublicKey(key, undefined), secp.getPublicKey(key, true));
+    eql(secp.getSharedSecret(key, peer, undefined).length, 33);
+    eql(P.toHex(), P.toHex(true));
+    eql(secp.getPublicKey(key, false).length, 65);
+    eql(secp.utils.isValidPublicKey(peer), true);
+    eql(secp.utils.isValidPublicKey(peer, false), false);
+  });
+
+  it('extraEntropy and format options reject null and wrong types', async () => {
+    const key = numberToBytesBE(12n);
+    const msg = Uint8Array.of(1, 2, 3);
+    const pk = secp.getPublicKey(key);
+    const sig = secp.sign(msg, key);
+    throws(() => secp.sign(msg, key, { extraEntropy: null as any }), TypeError);
+    await rejects(() => secp.signAsync(msg, key, { extraEntropy: null as any }), TypeError);
+    for (const format of [null, 1, false] as any[]) {
+      throws(() => secp.sign(msg, key, { format }), TypeError);
+      throws(() => secp.verify(sig, msg, pk, { format }), TypeError);
+      await rejects(() => secp.verifyAsync(sig, msg, pk, { format }), TypeError);
+      throws(() => secp.recoverPublicKey(sig, msg, { format } as any), TypeError);
+      throws(() => secp.Signature.fromBytes(sig, format), TypeError);
+      throws(() => secp.Signature.fromBytes(sig).toBytes(format), TypeError);
+    }
+    for (const format of ['der', 'DER', ''] as any[]) {
+      throws(() => secp.sign(msg, key, { format }), RangeError);
+      throws(() => secp.verify(sig, msg, pk, { format }), RangeError);
+      await rejects(() => secp.verifyAsync(sig, msg, pk, { format }), RangeError);
+      throws(() => secp.Signature.fromBytes(sig, format), RangeError);
+      throws(() => secp.Signature.fromBytes(sig).toBytes(format), RangeError);
+    }
+    // correctly-sized but undecodable signatures still return false on every verify path
+    const bad = new Uint8Array(64).fill(0xff);
+    eql(secp.verify(bad, msg, pk), false);
+    eql(await secp.verifyAsync(bad, msg, pk), false);
+    const badRec = new Uint8Array(65).fill(0xff);
+    eql(secp.verify(badRec, msg, pk, { format: 'recovered' }), false);
+    eql(await secp.verifyAsync(badRec, msg, pk, { format: 'recovered' }), false);
+    // wrong total length throws for each format, sync and async
+    throws(() => secp.verify(badRec, msg, pk), RangeError);
+    await rejects(() => secp.verifyAsync(badRec, msg, pk), RangeError);
+    throws(() => secp.verify(bad, msg, pk, { format: 'recovered' }), RangeError);
+    await rejects(() => secp.verifyAsync(bad, msg, pk, { format: 'recovered' }), RangeError);
+  });
+
+  it('schnorr verify throws on wrong lengths and returns false on undecodable input', async () => {
+    const msg = Uint8Array.of(1, 2, 3);
+    const bad = new Uint8Array(64).fill(0xff);
+    const badPub = new Uint8Array(32).fill(0xff);
+    eql(schnorr.verify(bad, msg, badPub), false);
+    eql(await schnorr.verifyAsync(bad, msg, badPub), false);
+    throws(() => schnorr.verify(bad.subarray(1), msg, badPub), RangeError);
+    await rejects(() => schnorr.verifyAsync(bad, msg, badPub.subarray(1)), RangeError);
+    throws(() => schnorr.verify(bad, 'ab' as any, badPub), TypeError);
   });
 });

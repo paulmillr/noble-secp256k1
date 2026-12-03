@@ -44,6 +44,23 @@ describe('utils', () => {
       throws(() => bytesToHex(v));
     }
   });
+  it('bytesToHex encodes full and partial batches from an offset view', () => {
+    const cycle = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const expected = Array.from(cycle, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const data = new Uint8Array(1024 * 1024 + 1).subarray(1);
+    for (let i = 0; i < data.length; i += cycle.length) data.set(cycle, i);
+    for (const len of [0, 4095, 4096, 4097, 8193, data.length]) {
+      eql(
+        bytesToHex(data.subarray(0, len)),
+        expected.repeat(Math.ceil(len / 256)).slice(0, 2 * len)
+      );
+    }
+  });
+  it('bytesToHex rejects detached byte arrays', () => {
+    const data = Uint8Array.of(0xab, 0xcd);
+    structuredClone(data.buffer, { transfer: [data.buffer] });
+    throws(() => bytesToHex(data), TypeError);
+  });
   it('hexToBytes <=> bytesToHex roundtrip', () =>
     random.assert(
       random.property(hexaString({ minLength: 2, maxLength: 64 }), (hex) => {
