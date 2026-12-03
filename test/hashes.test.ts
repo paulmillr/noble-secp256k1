@@ -1,7 +1,7 @@
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { describe, it } from '@paulmillr/jsbt/test.js';
-import { deepStrictEqual as eql, rejects, throws } from 'node:assert';
+import { deepStrictEqual as eql, notDeepStrictEqual as neql, rejects, throws } from 'node:assert';
 import * as secp256k1 from '../index.ts';
 
 const filled = (value: number) => new Uint8Array(32).fill(value);
@@ -54,6 +54,46 @@ describe('hashes', () => {
       secp256k1.hashes.sha256 = prevSha;
       secp256k1.hashes.hmacSha256 = prevHmac;
     }
+  });
+
+  it('hashes.hmacSha256Async() snapshots the message before its first await', async () => {
+    const key = filled(7);
+    const message = filled(0x41);
+    const expected = hmac(sha256, key, message);
+    const pending = secp256k1.hashes.hmacSha256Async(key, message);
+    key.fill(0);
+    message.fill(0);
+    eql(await pending, expected, 'bound to invocation-time state');
+  });
+
+  it('async WebCrypto helpers accept only Uint8Array inputs', async () => {
+    const bytes = filled(1);
+    for (const bad of [bytes.buffer, new DataView(bytes.buffer), 'ab', null] as any[]) {
+      await rejects(() => secp256k1.hashes.hmacSha256Async(bad, bytes), TypeError);
+      await rejects(() => secp256k1.hashes.hmacSha256Async(bytes, bad), TypeError);
+      await rejects(() => secp256k1.hashes.sha256Async(bad), TypeError);
+    }
+    eql(await secp256k1.hashes.sha256Async(bytes), sha256(bytes));
+  });
+
+  it('WebCrypto HMAC uses the full key with an inherited length property', async () => {
+    const key = filled(0xff);
+    const message = filled(9);
+    const expected = hmac(sha256, key, message);
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, 'length');
+    let tag: Promise<Uint8Array>;
+    Object.defineProperty(Object.prototype, 'length', {
+      configurable: true,
+      writable: true,
+      value: 255,
+    });
+    try {
+      tag = secp256k1.hashes.hmacSha256Async(key, message);
+    } finally {
+      if (previous) Object.defineProperty(Object.prototype, 'length', previous);
+      else delete (Object.prototype as Record<string, unknown>).length;
+    }
+    eql(await tag, expected);
   });
 
   it('signAsync() snapshots a prehashed message before its first await', async () => {
@@ -196,6 +236,31 @@ describe('hashes', () => {
     }
   });
 
+  it('sign()/signAsync() copy HMAC-SHA256 digests: a provider reusing its output array still gives RFC6979', async () => {
+    const digest = filled(1);
+    const secretKey = filled(7);
+    const out = new Uint8Array(32);
+    const hmacIntoOut = (key: Uint8Array, msg: Uint8Array) => {
+      hmac.create(sha256, key).update(msg).digestInto(out);
+      return out;
+    };
+    const prevSync = secp256k1.hashes.hmacSha256;
+    const prevAsync = secp256k1.hashes.hmacSha256Async;
+    try {
+      secp256k1.hashes.hmacSha256 = (key, msg) => hmac(sha256, key, msg);
+      const expected = secp256k1.sign(digest, secretKey, { prehash: false });
+      secp256k1.hashes.hmacSha256 = hmacIntoOut;
+      eql(secp256k1.sign(digest, secretKey, { prehash: false }), expected);
+      secp256k1.hashes.hmacSha256Async = async (key, msg) => hmacIntoOut(key, msg);
+      eql(await secp256k1.signAsync(digest, secretKey, { prehash: false }), expected);
+      const scrubbed = out.every((b) => b === 0);
+      eql(scrubbed, false, 'provider memory is not scrubbed by reset()');
+    } finally {
+      secp256k1.hashes.hmacSha256 = prevSync;
+      secp256k1.hashes.hmacSha256Async = prevAsync;
+    }
+  });
+
   it('schnorr.sign() snapshots the message before re-entrant hashing', () => {
     const originalHash = secp256k1.hashes.sha256;
     const stateA = filled(0x41);
@@ -276,6 +341,22 @@ describe('hashes', () => {
       secp256k1.hashes.sha256 = originalHash;
       secp256k1.hashes.sha256Async = originalHashAsync;
     }
+  });
+
+  it('schnorr.signAsync() snapshots auxRand before its first await', async () => {
+    const message = filled(9);
+    const secretKey = filled(7);
+    const auxA = filled(0x31);
+    const auxB = filled(0x32);
+    const auxRand = auxA.slice();
+    const signing = secp256k1.schnorr.signAsync(message, secretKey, auxRand);
+    auxRand.set(auxB);
+    const signature = await signing;
+    eql(auxRand, auxB, 'test mutation occurred');
+    const expected = await secp256k1.schnorr.signAsync(message, secretKey, auxA);
+    const mutated = await secp256k1.schnorr.signAsync(message, secretKey, auxB);
+    eql(signature, expected, 'bound to invocation-time auxRand');
+    neql(signature, mutated, 'not bound to mutated auxRand');
   });
 });
 
