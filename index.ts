@@ -857,7 +857,8 @@ const hashes = {
     const m = snapshotBytes(message, 'message');
     try {
       // WebCrypto consumes key bytes during importKey and reads the message later.
-      const algo = { name: 'HMAC', hash: _sha, length: undefined };
+      // Explicit length: some runtimes read an inherited Object.prototype.length otherwise.
+      const algo = { name: 'HMAC', hash: _sha, length: key.length * 8 };
       const k = await s.importKey('raw', key, algo, false, ['sign']);
       return new Uint8Array(await s.sign('HMAC', k, m));
     } finally {
