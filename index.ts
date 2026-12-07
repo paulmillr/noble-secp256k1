@@ -43,17 +43,17 @@ export type Bytes = Uint8Array;
 // Type-level only: nothing here survives compilation. Skip to "End of TS
 // compatibility types" for the actual crypto code.
 /**
- * Uint8Array API type helpers for old + new TypeScript.
+ * Bytes API type helpers. Exported for users; the library itself no longer uses them.
  *
- * TS 5.6 has `Uint8Array`, while TS 5.9+ made it generic `Uint8Array<ArrayBuffer>`.
- * We can't use specific return type, because TS 5.6 will error.
- * We can't use generic return type, because most TS 5.9 software will expect specific type.
+ * Requires TypeScript 5.7+, where typed arrays are generic: `Uint8Array<ArrayBuffer>`.
+ * Library APIs accept broad inputs (`Uint8Array`) and return specific outputs
+ * (`Uint8Array<ArrayBuffer>`), so results can be passed to e.g. WebCrypto `BufferSource`.
  *
  * Maps typed-array input leaves to broad forms.
  * These are compatibility adapters, not ownership guarantees.
  *
  * - `TArg` keeps byte inputs broad.
- * - `TRet` marks byte outputs for TS 5.6 and TS 5.9+ compatibility.
+ * - `TRet` marks byte outputs as `ArrayBuffer`-backed.
  */
 export type TypedArg<T> = T extends BigInt64Array
   ? BigInt64Array
@@ -181,11 +181,15 @@ const isBytes = (a: unknown): a is Uint8Array => {
   );
 };
 /** Asserts something is Uint8Array. */
-const abytes = (value: TArg<Uint8Array>, length?: number, title: string = ''): TRet<Uint8Array> => {
+const abytes = (
+  value: Uint8Array,
+  length?: number,
+  title: string = ''
+): Uint8Array<ArrayBuffer> => {
   // Success path first: this runs at the start of every update() / digestInto(), and the
   // common `abytes(data)` form must not pay for length handling it does not use.
   if (isBytes(value) && (length === undefined || value.length === length))
-    return value as TRet<Uint8Array>;
+    return value as Uint8Array<ArrayBuffer>;
   // Error path: recompute freely to build the exact message.
   const bytes = isBytes(value);
   const ofLen = length !== undefined ? ` of length ${length}` : '';
@@ -203,15 +207,18 @@ const abool = (value: unknown, title: string): boolean => {
 // Signing can retain the message across hash callbacks / awaits, and Schnorr hashes it more than
 // once. Take one owned snapshot so caller mutation cannot change the signing transcript.
 // cloneBytes expects an already-validated view; snapshotBytes validates, then copies.
-const cloneBytes = (value: Uint8Array): TRet<Uint8Array> => Uint8Array.from(value);
-const snapshotBytes = (value: TArg<Uint8Array>, title: string, length?: number): TRet<Uint8Array> =>
-  cloneBytes(abytes(value, length, title));
+const cloneBytes = (value: Uint8Array): Uint8Array<ArrayBuffer> => Uint8Array.from(value);
+const snapshotBytes = (
+  value: Uint8Array,
+  title: string,
+  length?: number
+): Uint8Array<ArrayBuffer> => cloneBytes(abytes(value, length, title));
 // Callers keep values non-negative and within the requested width; padStart() won't truncate over-wide inputs.
 const padh = (n: number | bigint, pad: number) => n.toString(16).padStart(pad, '0');
 // hexes[0xf0] === 'f0'
 const hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => padh(i, 2));
 /** Convert byte array to hex string. */
-const bytesToHex = (bytes: TArg<Uint8Array>): string => {
+const bytesToHex = (bytes: Uint8Array): string => {
   // `hex += hexes[byte]` per byte would keep millions of tiny string pieces alive for large
   // inputs. Joining 4096 bytes at a time adds one flat string per batch instead.
   // for-of (not an index loop) throws TypeError on detached buffers instead of returning ''.
@@ -227,7 +234,7 @@ const bytesToHex = (bytes: TArg<Uint8Array>): string => {
   return hex + batch.join('');
 };
 /** Convert hex string to byte array. */
-const hexToBytes = (hex: string): TRet<Uint8Array> => {
+const hexToBytes = (hex: string): Uint8Array<ArrayBuffer> => {
   const e = 'hex invalid'; // Strict ASCII hex only, with one generic error for parse failures.
   if (typeof hex !== 'string') throw new TypeError(e);
   if (hex.length % 2 || !/^[\da-f]*$/i.test(hex)) throw new RangeError(e);
@@ -238,7 +245,7 @@ const hexToBytes = (hex: string): TRet<Uint8Array> => {
     // Regex guarantees ASCII. For 0..9/A..F/a..f, this maps char codes to 0..15.
     array[ai] = ((n1 & 15) + (n1 >> 6) * 9) * 16 + (n2 & 15) + (n2 >> 6) * 9;
   }
-  return array as TRet<Uint8Array>;
+  return array;
 };
 declare const globalThis: Record<string, any> | undefined; // Typescript symbol present in browsers
 // WebCrypto is available in all modern environments
@@ -248,7 +255,7 @@ const subtle = () => {
   throw new Error('crypto.subtle must be defined, consider polyfill');
 };
 /** Copies several Uint8Arrays into one. */
-const concatBytes = (...arrays: TArg<Uint8Array[]>): TRet<Uint8Array> => {
+const concatBytes = (...arrays: Uint8Array[]): Uint8Array<ArrayBuffer> => {
   let sum = 0;
   for (const a of arrays) sum += abytes(a).length;
   const res = new Uint8Array(sum);
@@ -263,14 +270,14 @@ const concatBytes = (...arrays: TArg<Uint8Array[]>): TRet<Uint8Array> => {
  * WebCrypto OS-level CSPRNG (random number generator).
  * Will throw when not available; large-request ceilings are delegated to getRandomValues().
  */
-const randomBytes = (len: number = L): TRet<Uint8Array> => {
+const randomBytes = (len: number = L): Uint8Array<ArrayBuffer> => {
   if (typeof len !== 'number') throw new TypeError('"len" expected number, got ' + typeof len);
   if (!Number.isSafeInteger(len) || len < 0)
     throw new RangeError('"len" expected non-negative safe integer, got ' + len);
   const c = globalThis?.crypto;
   if (typeof c?.getRandomValues !== 'function')
     throw new Error('crypto.getRandomValues must be defined, consider polyfill');
-  return c.getRandomValues(new Uint8Array(len)) as TRet<Uint8Array>;
+  return c.getRandomValues(new Uint8Array(len)) as Uint8Array<ArrayBuffer>;
 };
 const big = BigInt;
 const arange = (n: bigint, min: bigint, max: bigint, msg = 'bad number: out of range'): bigint => {
@@ -313,13 +320,13 @@ const _hash = (name: string) => {
 };
 // All exported provider slots are caller-configurable and may be unset or return arbitrary values,
 // so wrapper helpers must enforce the exact 32-byte digest contract instead of trusting providers.
-const callHash = (name: string, a: TArg<Uint8Array>, b?: TArg<Uint8Array>): TRet<Uint8Array> =>
+const callHash = (name: string, a: Uint8Array, b?: Uint8Array): Uint8Array<ArrayBuffer> =>
   abytes(_hash(name)(a, b), L, 'digest');
 const callHashAsync = async (
   name: string,
-  a: TArg<Uint8Array>,
-  b?: TArg<Uint8Array>
-): Promise<TRet<Uint8Array>> => abytes(await _hash(name)(a, b), L, 'digest');
+  a: Uint8Array,
+  b?: Uint8Array
+): Promise<Uint8Array<ArrayBuffer>> => abytes(await _hash(name)(a, b), L, 'digest');
 /**
  * SHA-256 helper used by the synchronous API.
  * @param msg - message bytes to hash
@@ -335,7 +342,7 @@ const callHashAsync = async (
  */
 // Public helper validates the message boundary explicitly; the configured provider is still looked
 // up dynamically and its output is checked with `gh(...)`.
-const hash = (msg: TArg<Uint8Array>): TRet<Uint8Array> =>
+const hash = (msg: Uint8Array): Uint8Array<ArrayBuffer> =>
   callHash('sha256', abytes(msg, undefined, 'message'));
 // also rejects structurally similar Point values from other realms / bundled copies
 const apoint = (p: unknown) => {
@@ -423,7 +430,7 @@ class Point {
     return x === 0n && y === 0n ? I : new Point(x, y, 1n);
   }
   /** Convert Uint8Array or hex string to Point. */
-  static fromBytes(bytes: TArg<Uint8Array>): Point {
+  static fromBytes(bytes: Uint8Array): Point {
     abytes(bytes);
     const length = bytes.length;
     const head = bytes[0];
@@ -566,7 +573,7 @@ class Point {
     return this;
   }
   /** Converts point to 33/65-byte Uint8Array. */
-  toBytes(isCompressed = true): TRet<Uint8Array> {
+  toBytes(isCompressed = true): Uint8Array<ArrayBuffer> {
     // Same policy as fromBytes(): SEC 1 has the rare infinity encoding 0x00, but we keep ZERO
     // out of this byte surface because callers treat these encodings as public keys by default.
     abool(isCompressed, 'isCompressed');
@@ -592,15 +599,15 @@ const doubleScalarMulUns = (R: Point, u1: bigint, u2: bigint): Point => {
   return G.multiply(u1, false).add(R.multiply(u2, false)).assertValidity();
 };
 // Inherits byte validation from bytesToHex(); the || '0' fallback keeps empty input mapped to 0n.
-const bytesToNumBE = (b: TArg<Uint8Array>): bigint => big('0x' + (bytesToHex(b) || '0'));
+const bytesToNumBE = (b: Uint8Array): bigint => big('0x' + (bytesToHex(b) || '0'));
 // Callers provide monotone slice bounds; subarray() would otherwise clamp or reinterpret them silently.
-const sliceBytesNumBE = (b: TArg<Uint8Array>, from: number, to: number) =>
+const sliceBytesNumBE = (b: Uint8Array, from: number, to: number) =>
   bytesToNumBE(b.subarray(from, to));
 /** Generic 32-byte big-endian encoder. Must be 0 <= num < 2²⁵⁶; call sites need not be field/scalar elements. */
-const numTo32b = (num: bigint): TRet<Uint8Array> =>
+const numTo32b = (num: bigint): Uint8Array<ArrayBuffer> =>
   hexToBytes(padh(arange(num, 0n, 2n ** 256n), L * 2)); // L*2 = 64 hex chars for a zero-padded 32-byte value
 /** Normalize private key to scalar (bigint). Verifies scalar is in range 1 <= d < N. */
-const secretKeyToScalar = (secretKey: TArg<Uint8Array>): bigint => {
+const secretKeyToScalar = (secretKey: Uint8Array): bigint => {
   const num = bytesToNumBE(abytes(secretKey, L, 'secret key'));
   return arange(num, 1n, N, 'invalid secret key: outside of range');
 };
@@ -622,18 +629,18 @@ const getRecoveryBit = (x: bigint, y: bigint, r: bigint): number =>
  * const publicKey = secp.getPublicKey(secretKey);
  * ```
  */
-const getPublicKey = (privKey: TArg<Uint8Array>, isCompressed = true): TRet<Uint8Array> => {
+const getPublicKey = (privKey: Uint8Array, isCompressed = true): Uint8Array<ArrayBuffer> => {
   return G.multiply(secretKeyToScalar(privKey)).toBytes(isCompressed);
 };
 
-const isValidSecretKey = (secretKey: TArg<Uint8Array>): boolean => {
+const isValidSecretKey = (secretKey: Uint8Array): boolean => {
   try {
     return !!secretKeyToScalar(secretKey);
   } catch (error) {
     return false;
   }
 };
-const isValidPublicKey = (publicKey: TArg<Uint8Array>, isCompressed?: boolean): boolean => {
+const isValidPublicKey = (publicKey: Uint8Array, isCompressed?: boolean): boolean => {
   // Misuse throws; only well-typed keys failing validation return false.
   if (isCompressed !== undefined) abool(isCompressed, 'isCompressed');
   try {
@@ -660,9 +667,9 @@ const assertSigFormat = (format?: ECDSASignatureFormat) => {
     throw new RangeError('Signature format must be one of: compact, recovered, der');
 };
 const assertSigLength = (
-  sig: TArg<Uint8Array>,
+  sig: Uint8Array,
   format: ECDSASignatureFormat = SIG_COMPACT
-): TRet<Uint8Array> => {
+): Uint8Array<ArrayBuffer> => {
   assertSigFormat(format);
   if (sig instanceof Signature)
     throw new TypeError('Signature must be in Uint8Array, use .toBytes()');
@@ -691,7 +698,7 @@ class Signature {
     if (recovery != null) this.recovery = assertRecoveryBit(recovery);
     freeze(this);
   }
-  static fromBytes(b: TArg<Uint8Array>, format: ECDSASignatureFormat = SIG_COMPACT): Signature {
+  static fromBytes(b: Uint8Array, format: ECDSASignatureFormat = SIG_COMPACT): Signature {
     b = assertSigLength(b, format);
     let rec: number | undefined;
     if (format === SIG_RECOVERED) {
@@ -708,7 +715,7 @@ class Signature {
   hasHighS(): boolean {
     return highS(this.s);
   }
-  toBytes(format: ECDSASignatureFormat = SIG_COMPACT): TRet<Uint8Array> {
+  toBytes(format: ECDSASignatureFormat = SIG_COMPACT): Uint8Array<ArrayBuffer> {
     // Standalone noble-secp256k1 does not implement DER; reject here so direct Signature users
     // don't silently get compact bytes for an unsupported format.
     assertSigFormat(format);
@@ -730,20 +737,20 @@ class Signature {
 // RFC 6979 §2.3.2 truncation instead of being rejected just because blen > qlen.
 const MAX_PREHASHED_BYTES = 8192;
 const E_MSGBIG = 'input is too large';
-const oversizedMsg = (bytes: TArg<Uint8Array>, prehash?: boolean): boolean =>
+const oversizedMsg = (bytes: Uint8Array, prehash?: boolean): boolean =>
   !prehash && bytes.length > MAX_PREHASHED_BYTES;
-const bits2int = (bytes: TArg<Uint8Array>): bigint => {
+const bits2int = (bytes: Uint8Array): bigint => {
   if (oversizedMsg(bytes)) throw new Error(E_MSGBIG);
   const delta = bytes.length * 8 - 256;
   const num = bytesToNumBE(bytes);
   return delta > 0 ? num >> big(delta) : num;
 };
 /** int2octets can't be used; pads small msgs with 0: BAD for truncation as per RFC vectors */
-const bits2int_modN = (bytes: TArg<Uint8Array>): bigint => modN(bits2int(abytes(bytes)));
+const bits2int_modN = (bytes: Uint8Array): bigint => modN(bits2int(abytes(bytes)));
 // Async entry points snapshot the message before their first await. An oversized prehash is
 // rejected before the copy, so an attacker-controlled view is never cloned just to fail in
 // bits2int().
-const snapshotMsg = (message: TArg<Uint8Array>, prehash?: boolean): TRet<Uint8Array> => {
+const snapshotMsg = (message: Uint8Array, prehash?: boolean): Uint8Array<ArrayBuffer> => {
   const view = abytes(message, undefined, 'message');
   if (oversizedMsg(view, prehash)) throw new Error(E_MSGBIG);
   return cloneBytes(view);
@@ -842,9 +849,9 @@ const _sha = 'SHA-256';
  */
 const hashes = {
   hmacSha256Async: async (
-    key: TArg<Uint8Array>,
-    message: TArg<Uint8Array>
-  ): Promise<TRet<Uint8Array>> => {
+    key: Uint8Array,
+    message: Uint8Array
+  ): Promise<Uint8Array<ArrayBuffer>> => {
     abytes(key, undefined, 'key');
     const s = subtle();
     const m = snapshotBytes(message, 'message');
@@ -852,27 +859,25 @@ const hashes = {
       // WebCrypto consumes key bytes during importKey and reads the message later.
       const algo = { name: 'HMAC', hash: _sha, length: undefined };
       const k = await s.importKey('raw', key, algo, false, ['sign']);
-      return new Uint8Array(await s.sign('HMAC', k, m)) as TRet<Uint8Array>;
+      return new Uint8Array(await s.sign('HMAC', k, m));
     } finally {
       m.fill(0);
     }
   },
   hmacSha256: undefined as
-    undefined | ((key: TArg<Uint8Array>, message: TArg<Uint8Array>) => TRet<Uint8Array>),
-  sha256Async: async (msg: TArg<Uint8Array>): Promise<TRet<Uint8Array>> =>
-    new Uint8Array(
-      await subtle().digest(_sha, abytes(msg, undefined, 'message'))
-    ) as TRet<Uint8Array>,
-  sha256: undefined as undefined | ((message: TArg<Uint8Array>) => TRet<Uint8Array>),
+    undefined | ((key: Uint8Array, message: Uint8Array) => Uint8Array<ArrayBuffer>),
+  sha256Async: async (msg: Uint8Array): Promise<Uint8Array<ArrayBuffer>> =>
+    new Uint8Array(await subtle().digest(_sha, abytes(msg, undefined, 'message'))),
+  sha256: undefined as undefined | ((message: Uint8Array) => Uint8Array<ArrayBuffer>),
 };
 
 // prehash=false means the caller already supplies the digest bytes
 // used by sign/verify/recover, and this helper returns the same reference unchanged.
 const prepMsg = (
-  msg: TArg<Uint8Array>,
+  msg: Uint8Array,
   prehash: boolean,
   async_: boolean
-): TRet<Uint8Array | Promise<Uint8Array>> => {
+): Uint8Array<ArrayBuffer> | Promise<Uint8Array<ArrayBuffer>> => {
   const message = abytes(msg, undefined, 'message');
   if (!prehash) return message;
   return async_ ? callHashAsync('sha256Async', message) : callHash('sha256', message);
@@ -968,7 +973,7 @@ const _sign = <T>(
   messageHash: Uint8Array,
   secretKey: Uint8Array,
   opts: ECDSAOpts,
-  drbg: (seed: Uint8Array, pred: Pred<TRet<Uint8Array>>) => T
+  drbg: (seed: Uint8Array, pred: Pred<Uint8Array<ArrayBuffer>>) => T
 ): T => {
   const [lowS, , format, extraEntropy] = opts; // generates low-s sigs by default
   // RFC6979 3.2: we skip step A
@@ -991,7 +996,7 @@ const _sign = <T>(
   // Can use scalar blinding b^-1(bm + bdr) where b ∈ [1,q−1] according to
   // https://tches.iacr.org/index.php/TCHES/article/view/7337/6509. We've decided against it:
   // a) dependency on CSPRNG b) 15% slowdown c) doesn't really help since bigints are not CT
-  const k2sig = (kBytes: Uint8Array): TRet<Uint8Array> | undefined => {
+  const k2sig = (kBytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined => {
     // RFC 6979 Section 3.2, step 3: k = bits2int(T)
     // Important: all mod() calls here must be done over N
     const k = bits2int(kBytes);
@@ -1021,9 +1026,9 @@ const _sign = <T>(
 
 // Follows [SEC1](https://secg.org/sec1-v2.pdf) 4.1.4.
 const _verify = (
-  sig: TArg<Uint8Array>,
-  messageHash: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>,
+  sig: Uint8Array,
+  messageHash: Uint8Array,
+  publicKey: Uint8Array,
   opts: ECDSAOpts
 ) => {
   const [lowS, , format] = opts;
@@ -1067,7 +1072,7 @@ const boolOption = (opts: ECDSAOptions, key: 'lowS' | 'prehash' | 'isCompressed'
   return value === undefined ? true : abool(value, key);
 };
 // Copy extra entropy for async signing. Other options are read once.
-const setDefaults = (opts: TArg<ECDSASignOpts>, own = false): ECDSAOpts => {
+const setDefaults = (opts: ECDSASignOpts, own = false): ECDSAOpts => {
   // Any ordinary object; prototype / realm does not matter. Exotic built-ins (Date, Map, boxed
   // primitives...) report their own built-in tag and are rejected, not treated as empty options.
   if (
@@ -1112,14 +1117,14 @@ const setDefaults = (opts: TArg<ECDSASignOpts>, own = false): ECDSAOpts => {
  * ```
  */
 const sign = (
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  opts: TArg<ECDSASignOpts> = {}
-): TRet<Uint8Array> => {
+  message: Uint8Array,
+  secretKey: Uint8Array,
+  opts: ECDSASignOpts = {}
+): Uint8Array<ArrayBuffer> => {
   const o = setDefaults(opts);
   assertSigFormat(o[2]);
   const msg = prepMsg(message, o[1], false) as Uint8Array;
-  return _sign<TRet<Uint8Array>>(msg, secretKey, o, hmacDrbg);
+  return _sign<Uint8Array<ArrayBuffer>>(msg, secretKey, o, hmacDrbg);
 };
 
 /**
@@ -1143,16 +1148,16 @@ const sign = (
  * ```
  */
 const signAsync = async (
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  opts: TArg<ECDSASignOpts> = {}
-): Promise<TRet<Uint8Array>> => {
+  message: Uint8Array,
+  secretKey: Uint8Array,
+  opts: ECDSASignOpts = {}
+): Promise<Uint8Array<ArrayBuffer>> => {
   const o = setDefaults(opts, true);
   assertSigFormat(o[2]);
   const msgBytes = snapshotMsg(message, o[1]);
   const secretBytes = snapshotBytes(secretKey, 'secret key', L);
   const msg = (await prepMsg(msgBytes, o[1], true)) as Uint8Array;
-  return _sign<Promise<TRet<Uint8Array>>>(msg, secretBytes, o, hmacDrbgAsync);
+  return _sign<Promise<Uint8Array<ArrayBuffer>>>(msg, secretBytes, o, hmacDrbgAsync);
 };
 
 /**
@@ -1186,10 +1191,10 @@ const signAsync = async (
  * ```
  */
 const verify = (
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>,
-  opts: TArg<ECDSAVerifyOpts> = {}
+  signature: Uint8Array,
+  message: Uint8Array,
+  publicKey: Uint8Array,
+  opts: ECDSAVerifyOpts = {}
 ): boolean => {
   const o = setDefaults(opts);
   const msg = prepMsg(message, o[1], false) as Uint8Array;
@@ -1222,10 +1227,10 @@ const verify = (
  * ```
  */
 const verifyAsync = async (
-  sig: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>,
-  opts: TArg<ECDSAVerifyOpts> = {}
+  sig: Uint8Array,
+  message: Uint8Array,
+  publicKey: Uint8Array,
+  opts: ECDSAVerifyOpts = {}
 ): Promise<boolean> => {
   const o = setDefaults(opts);
   const sigView = assertSigLength(sig, o[2]);
@@ -1243,10 +1248,10 @@ const verifyAsync = async (
 };
 
 const _recover = (
-  signature: TArg<Uint8Array>,
-  messageHash: TArg<Uint8Array>,
+  signature: Uint8Array,
+  messageHash: Uint8Array,
   isCompressed: boolean
-): TRet<Uint8Array> => {
+): Uint8Array<ArrayBuffer> => {
   const { r, s, recovery: rec } = Signature.fromBytes(signature, 'recovered');
   // 0 or 1 recovery id determines sign of "y" coordinate.
   // 2 or 3 means q.x was >N.
@@ -1285,10 +1290,10 @@ const _recover = (
  * ```
  */
 const recoverPublicKey = (
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  opts: TArg<ECDSARecoverOpts> = {}
-): TRet<Uint8Array> => {
+  signature: Uint8Array,
+  message: Uint8Array,
+  opts: ECDSARecoverOpts = {}
+): Uint8Array<ArrayBuffer> => {
   const msg = prepMsg(message, setDefaults(opts)[1], false) as Uint8Array;
   const isCompressed = boolOption(opts, 'isCompressed');
   return _recover(signature, msg, isCompressed);
@@ -1311,10 +1316,10 @@ const recoverPublicKey = (
  * ```
  */
 const recoverPublicKeyAsync = async (
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  opts: TArg<ECDSARecoverOpts> = {}
-): Promise<TRet<Uint8Array>> => {
+  signature: Uint8Array,
+  message: Uint8Array,
+  opts: ECDSARecoverOpts = {}
+): Promise<Uint8Array<ArrayBuffer>> => {
   const prehash = setDefaults(opts)[1];
   const sigBytes = cloneBytes(assertSigLength(signature, SIG_RECOVERED));
   const msgBytes = snapshotMsg(message, prehash);
@@ -1342,16 +1347,16 @@ const recoverPublicKeyAsync = async (
  * ```
  */
 const getSharedSecret = (
-  secretKeyA: TArg<Uint8Array>,
-  publicKeyB: TArg<Uint8Array>,
+  secretKeyA: Uint8Array,
+  publicKeyB: Uint8Array,
   isCompressed = true
-): TRet<Uint8Array> => {
+): Uint8Array<ArrayBuffer> => {
   return Point.fromBytes(publicKeyB).multiply(secretKeyToScalar(secretKeyA)).toBytes(isCompressed);
 };
 
 // FIPS 186-5 Appendix A.4.1 style key generation reduces a wide random integer mod (n - 1) and adds 1.
 // The 48-byte minimum keeps the secp256k1 bias bound below the appendix's epsilon <= 2^-64 target.
-const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
+const randomSecretKey = (seed?: Uint8Array): Uint8Array<ArrayBuffer> => {
   seed = seed === undefined ? randomBytes(48) : seed;
   abytes(seed);
   // Keep the public range text aligned with the enforced 48-byte FIPS floor.
@@ -1360,13 +1365,13 @@ const randomSecretKey = (seed?: TArg<Uint8Array>): TRet<Uint8Array> => {
   return numTo32b(num + 1n);
 };
 
-type KeysSecPub = { secretKey: Uint8Array; publicKey: Uint8Array };
-type KeygenFn = (seed?: TArg<Uint8Array>) => TRet<KeysSecPub>;
+type KeysSecPub = { secretKey: Uint8Array<ArrayBuffer>; publicKey: Uint8Array<ArrayBuffer> };
+type KeygenFn = (seed?: Uint8Array) => KeysSecPub;
 const createKeygen =
   (getPublicKey: (secretKey: Uint8Array) => Uint8Array) =>
-  (seed?: TArg<Uint8Array>): TRet<KeysSecPub> => {
+  (seed?: Uint8Array): KeysSecPub => {
     const secretKey = randomSecretKey(seed);
-    return { secretKey, publicKey: getPublicKey(secretKey) } as TRet<KeysSecPub>;
+    return { secretKey, publicKey: getPublicKey(secretKey) } as KeysSecPub;
   };
 /**
  * Generates a secp256k1 keypair.
@@ -1395,14 +1400,14 @@ const keygen: KeygenFn = /* @__PURE__ */ createKeygen(getPublicKey);
  * ```
  */
 const etc: {
-  hexToBytes: (hex: string) => TRet<Uint8Array>;
-  bytesToHex: (bytes: TArg<Uint8Array>) => string;
-  concatBytes: (...arrs: TArg<Uint8Array[]>) => TRet<Uint8Array>;
-  bytesToNumberBE: (a: TArg<Uint8Array>) => bigint;
-  numberToBytesBE: (n: bigint) => TRet<Uint8Array>;
+  hexToBytes: (hex: string) => Uint8Array<ArrayBuffer>;
+  bytesToHex: (bytes: Uint8Array) => string;
+  concatBytes: (...arrs: Uint8Array[]) => Uint8Array<ArrayBuffer>;
+  bytesToNumberBE: (a: Uint8Array) => bigint;
+  numberToBytesBE: (n: bigint) => Uint8Array<ArrayBuffer>;
   mod: (a: bigint, md?: bigint) => bigint;
   invert: typeof invert;
-  randomBytes: (len?: number) => TRet<Uint8Array>;
+  randomBytes: (len?: number) => Uint8Array<ArrayBuffer>;
   secretKeyToScalar: typeof secretKeyToScalar;
   abytes: typeof abytes;
 } = /* @__PURE__ */ freeze({
@@ -1441,23 +1446,26 @@ const utils: {
 // Schnorr signatures are superior to ECDSA from above. Below is Schnorr-specific BIP0340 code.
 // https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki
 // Internal BIP340 tag names are ASCII-only here, so charCodeAt() is enough; this is not a general UTF-8 encoder.
-const getTag = (tag: string): TRet<Uint8Array> =>
-  Uint8Array.from('BIP0340/' + tag, (c) => c.charCodeAt(0)) as TRet<Uint8Array>;
+const getTag = (tag: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from('BIP0340/' + tag, (c) => c.charCodeAt(0));
 // Both SHA-256 provider slots are configurable, so tag hashing still goes through the checked
 // wrappers even though the built-in defaults are deterministic and the tag bytes are ASCII-only.
-const taggedHash = (tag: string, ...messages: TArg<Uint8Array[]>): TRet<Uint8Array> => {
+const taggedHash = (tag: string, ...messages: Uint8Array[]): Uint8Array<ArrayBuffer> => {
   const tagH = callHash('sha256', getTag(tag));
   return callHash('sha256', concatBytes(tagH, tagH, ...messages));
 };
 // Async twin of taggedHash with the same checked provider boundary.
-const taggedHashAsync = (tag: string, ...messages: TArg<Uint8Array[]>): Promise<TRet<Uint8Array>> =>
+const taggedHashAsync = (
+  tag: string,
+  ...messages: Uint8Array[]
+): Promise<Uint8Array<ArrayBuffer>> =>
   callHashAsync('sha256Async', getTag(tag)).then((tagH) =>
     callHashAsync('sha256Async', concatBytes(tagH, tagH, ...messages))
   );
 
 // BIP340 PubKey(sk) = bytes(d'⋅G), where bytes(P) is bytes(x(P)); signing also normalizes
 // d to the equivalent scalar whose point has even y so the x-only public key stays canonical.
-const extpubSchnorr = (priv: TArg<Uint8Array>) => {
+const extpubSchnorr = (priv: Uint8Array) => {
   const d_ = secretKeyToScalar(priv);
   const p = G.multiply(d_); // P = d'⋅G; 0 < d' < n check is done inside
   const { x, y } = p.assertValidity().toAffine(); // validate Point is not at infinity
@@ -1466,44 +1474,39 @@ const extpubSchnorr = (priv: TArg<Uint8Array>) => {
   return { d, px };
 };
 
-const bytesModN = (bytes: TArg<Uint8Array>) => modN(bytesToNumBE(bytes));
-const challenge = (...args: TArg<Uint8Array[]>): bigint =>
-  bytesModN(taggedHash('challenge', ...args));
-const challengeAsync = async (...args: TArg<Uint8Array[]>): Promise<bigint> =>
+const bytesModN = (bytes: Uint8Array) => modN(bytesToNumBE(bytes));
+const challenge = (...args: Uint8Array[]): bigint => bytesModN(taggedHash('challenge', ...args));
+const challengeAsync = async (...args: Uint8Array[]): Promise<bigint> =>
   bytesModN(await taggedHashAsync('challenge', ...args));
 
 /** Schnorr public key is just `x` coordinate of Point as per BIP340. */
-const pubSchnorr = (secretKey: TArg<Uint8Array>): TRet<Uint8Array> => {
+const pubSchnorr = (secretKey: Uint8Array): Uint8Array<ArrayBuffer> => {
   return extpubSchnorr(secretKey).px; // d'=int(sk). Fail if d'=0 or d'≥n. Ret bytes(d'⋅G)
 };
 
 const keygenSchnorr: KeygenFn = /* @__PURE__ */ createKeygen(pubSchnorr);
 
 // Common preparation fn for both sync and async signing
-const prepSigSchnorr = (
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  auxRand: TArg<Uint8Array>
-) => {
+const prepSigSchnorr = (message: Uint8Array, secretKey: Uint8Array, auxRand: Uint8Array) => {
   const m = snapshotBytes(message, 'message');
   const { px, d } = extpubSchnorr(secretKey);
   return { m, px, d, a: snapshotBytes(auxRand, 'auxRand', L) };
 };
 
-const extractK = (rand: TArg<Uint8Array>): TRet<{ rx: Uint8Array; k: bigint }> => {
+const extractK = (rand: Uint8Array): { rx: Uint8Array<ArrayBuffer>; k: bigint } => {
   const k_ = bytesModN(rand); // Let k' = int(rand) mod n
   if (k_ === 0n) throw new Error('sign failed: k is zero'); // Fail if k' = 0.
   const { px, d } = extpubSchnorr(numTo32b(k_)); // Let R = k'⋅G.
-  return { rx: px, k: d } as TRet<{ rx: Uint8Array; k: bigint }>;
+  return { rx: px, k: d };
 };
 
 // Common signature creation helper
 const createSigSchnorr = (
   k: bigint,
-  px: TArg<Uint8Array>,
+  px: Uint8Array,
   e: bigint,
   d: bigint
-): TRet<Uint8Array> => {
+): Uint8Array<ArrayBuffer> => {
   return concatBytes(px, numTo32b(modN(k + e * d)));
 };
 
@@ -1514,10 +1517,10 @@ const E_INVSIG = 'invalid signature produced';
  * k generation, so bad CSPRNG won't be the only entropy source.
  */
 const signSchnorr = (
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  auxRand: TArg<Uint8Array> = randomBytes(L)
-): TRet<Uint8Array> => {
+  message: Uint8Array,
+  secretKey: Uint8Array,
+  auxRand: Uint8Array = randomBytes(L)
+): Uint8Array<ArrayBuffer> => {
   const { m, px, d, a } = prepSigSchnorr(message, secretKey, auxRand);
   // Let t be the byte-wise xor of bytes(d) and hash/aux(a)
   const t = numTo32b(d ^ bytesToNumBE(taggedHash('aux', a)));
@@ -1531,10 +1534,10 @@ const signSchnorr = (
 };
 
 const signSchnorrAsync = async (
-  message: TArg<Uint8Array>,
-  secretKey: TArg<Uint8Array>,
-  auxRand: TArg<Uint8Array> = randomBytes(L)
-): Promise<TRet<Uint8Array>> => {
+  message: Uint8Array,
+  secretKey: Uint8Array,
+  auxRand: Uint8Array = randomBytes(L)
+): Promise<Uint8Array<ArrayBuffer>> => {
   const { m, px, d, a } = prepSigSchnorr(message, secretKey, auxRand);
   // Let t be the byte-wise xor of bytes(d) and hash/aux(a)
   const t = numTo32b(d ^ bytesToNumBE(await taggedHashAsync('aux', a)));
@@ -1553,9 +1556,9 @@ const callSyncAsyncFn = <T, O>(res: MaybePromise<T>, later: (res2: T) => O) => {
 };
 
 const _verifSchnorr = (
-  signature: TArg<Uint8Array>,
-  message: TArg<Uint8Array>,
-  publicKey: TArg<Uint8Array>,
+  signature: Uint8Array,
+  message: Uint8Array,
+  publicKey: Uint8Array,
   challengeFn: (...args: Uint8Array[]) => MaybePromise<bigint>
 ): MaybePromise<boolean> => {
   const sig = abytes(signature, 64, 'signature');
@@ -1600,17 +1603,14 @@ const _verifSchnorr = (
 /** Verifies Schnorr signature. Invalid points, scalars and failed curve checks return false;
  * hash-backend misconfiguration (e.g. unset hashes.sha256) throws instead, since it is a
  * runtime/backend error, not an "invalid signature" result. */
-const verifySchnorr = (s: TArg<Uint8Array>, m: TArg<Uint8Array>, p: TArg<Uint8Array>): boolean =>
+const verifySchnorr = (s: Uint8Array, m: Uint8Array, p: Uint8Array): boolean =>
   _verifSchnorr(s, m, p, challenge) as boolean;
 /** Async Schnorr verification. Curve/encoding failures after the initial byte checks still
  * become false, but async backend failures reject the promise. Missing crypto.subtle is a
  * runtime/backend error, not an "invalid signature" result, so we surface it instead of
  * turning it into false. */
-const verifySchnorrAsync = async (
-  s: TArg<Uint8Array>,
-  m: TArg<Uint8Array>,
-  p: TArg<Uint8Array>
-): Promise<boolean> => _verifSchnorr(s, m, p, challengeAsync) as Promise<boolean>;
+const verifySchnorrAsync = async (s: Uint8Array, m: Uint8Array, p: Uint8Array): Promise<boolean> =>
+  _verifSchnorr(s, m, p, challengeAsync) as Promise<boolean>;
 
 /**
  * BIP340 Schnorr helpers over secp256k1.
@@ -1711,13 +1711,13 @@ const wNAF = (n: bigint): { p: Point; f: Point } => {
 };
 
 /** Test-only surface for shared noble test suites. Not part of the public API. */
-export const __TEST: TRet<{
+export const __TEST: {
   lift_x: (x: bigint) => Point;
-  extractK: (rand: TArg<Uint8Array>) => TRet<{ rx: Uint8Array; k: bigint }>;
-}> = /* @__PURE__ */ freeze({
+  extractK: (rand: Uint8Array) => { rx: Uint8Array<ArrayBuffer>; k: bigint };
+} = /* @__PURE__ */ freeze({
   // Shared tests expect the BIP340 helper to expose the canonical even-y point, not just the root.
-  lift_x: lift_x as (x: bigint) => TRet<Point>,
-  extractK: extractK as (rand: TArg<Uint8Array>) => TRet<{ rx: Uint8Array; k: bigint }>,
+  lift_x: lift_x as (x: bigint) => Point,
+  extractK: extractK as (rand: Uint8Array) => { rx: Uint8Array<ArrayBuffer>; k: bigint },
 });
 
 // !! Remove the export below to easily use in REPL / browser console
