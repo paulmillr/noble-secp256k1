@@ -224,6 +224,8 @@ describe('secp256k1 static vectors', () => {
   // TODO: do we even need that? nist.test.js does same
   it('verify() wycheproof vectors', () => {
     const VECTORS_wp = loadWycheproofVectors();
+    let derRejects = 0;
+    let verifyRejects = 0;
     for (let group of VECTORS_wp.testGroups) {
       const pubKey = group.publicKey.uncompressed;
 
@@ -249,19 +251,25 @@ describe('secp256k1 static vectors', () => {
             eql(verified, true, 'sig should have low s');
           }
         } else if (test.result === 'invalid') {
-          let failed = false;
+          // This library has no DER support: rows with malformed DER only exercise the test-local
+          // parser. Rows that do parse must reach the signature equation and be rejected there, so
+          // lowS is off: otherwise high-S rows would be rejected before the math runs.
+          let _sig;
           try {
-            const verified = secp.verify(sig, m, pubKey, { prehash: false });
-            if (!verified) failed = true;
-          } catch (error) {
-            failed = true;
+            _sig = sigFromDER(sig);
+          } catch (e) {
+            derRejects++;
+            continue;
           }
-          eql(failed, true);
+          eql(secp.verify(_sig.toBytes(), m, pubKey, { prehash: false, lowS: false }), false);
+          verifyRejects++;
         } else {
           eql(false, true);
         }
       }
     }
+    // Pin the split so a lenient DER helper or a vector update cannot silently skip the math.
+    eql({ derRejects, verifyRejects }, { derRejects: 286, verifyRejects: 22 });
   });
 
   it('verify() invalid RFC 6979 vectors', () => {

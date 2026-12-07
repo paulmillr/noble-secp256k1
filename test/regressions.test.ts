@@ -82,14 +82,18 @@ describe('golf regressions', () => {
     for (let x = 1n; x <= 20n; x++) {
       for (const prefix of [0x02, 0x03]) {
         const b = concatBytes(Uint8Array.of(prefix), numberToBytesBE(x));
+        // Only the decode may throw: a failed assertion must not be counted as a non-residue.
+        let pt;
         try {
-          const pt = secp.Point.fromBytes(b);
-          eql(pt.x, x);
-          eql(pt.y & 1n, BigInt(prefix - 2)); // 0x02 => even y, 0x03 => odd y
-          residues++;
+          pt = secp.Point.fromBytes(b);
         } catch (e) {
+          eql(e.message, 'bad point: not on curve');
           nonresidues++;
+          continue;
         }
+        eql(pt.x, x);
+        eql(pt.y & 1n, BigInt(prefix - 2)); // 0x02 => even y, 0x03 => odd y
+        residues++;
       }
     }
     eql(residues > 0 && nonresidues > 0, true);
