@@ -1295,8 +1295,9 @@ const recoverPublicKey = (
   message: Uint8Array,
   opts: ECDSARecoverOpts = {}
 ): Uint8Array<ArrayBuffer> => {
-  const msg = prepMsg(message, setDefaults(opts)[1], false) as Uint8Array;
+  const prehash = setDefaults(opts)[1];
   const isCompressed = boolOption(opts, 'isCompressed');
+  const msg = prepMsg(message, prehash, false) as Uint8Array;
   return _recover(signature, msg, isCompressed);
 };
 
@@ -1322,9 +1323,9 @@ const recoverPublicKeyAsync = async (
   opts: ECDSARecoverOpts = {}
 ): Promise<Uint8Array<ArrayBuffer>> => {
   const prehash = setDefaults(opts)[1];
+  const isCompressed = boolOption(opts, 'isCompressed');
   const sigBytes = cloneBytes(assertSigLength(signature, SIG_RECOVERED));
   const msgBytes = snapshotMsg(message, prehash);
-  const isCompressed = boolOption(opts, 'isCompressed');
   const msg = (await prepMsg(msgBytes, prehash, true)) as Uint8Array;
   return _recover(sigBytes, msg, isCompressed);
 };
