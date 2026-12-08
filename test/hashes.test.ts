@@ -212,6 +212,48 @@ describe('hashes', () => {
       () => secp256k1.recoverPublicKeyAsync(recovered, copyMustNotRun(8193), { prehash: false }),
       /input is too large/
     );
+    await rejects(
+      () =>
+        secp256k1.recoverPublicKeyAsync(copyMustNotRun(65), copyMustNotRun(32), {
+          isCompressed: 'no' as unknown as boolean,
+        }),
+      TypeError
+    );
+  });
+
+  it('recoverPublicKey() validates and reads isCompressed before calling hashes.sha256', () => {
+    const message = filled(9);
+    const secretKey = filled(7);
+    const publicKey = secp256k1.getPublicKey(secretKey, true);
+    const prevSha = secp256k1.hashes.sha256;
+    const prevHmac = secp256k1.hashes.hmacSha256;
+    let recovered: Uint8Array;
+    try {
+      secp256k1.hashes.sha256 = sha256;
+      secp256k1.hashes.hmacSha256 = (key, msg) => hmac(sha256, key, msg);
+      recovered = secp256k1.sign(message, secretKey, { format: 'recovered' });
+
+      let called = false;
+      secp256k1.hashes.sha256 = () => {
+        called = true;
+        return new Uint8Array(32);
+      };
+      throws(
+        () => secp256k1.recoverPublicKey(recovered, message, { isCompressed: null as any }),
+        TypeError
+      );
+      eql(called, false);
+
+      const opts = { isCompressed: true };
+      secp256k1.hashes.sha256 = (data) => {
+        opts.isCompressed = false;
+        return sha256(data);
+      };
+      eql(secp256k1.recoverPublicKey(recovered, message, opts), publicKey);
+    } finally {
+      secp256k1.hashes.sha256 = prevSha;
+      secp256k1.hashes.hmacSha256 = prevHmac;
+    }
   });
 
   it('sign()/signAsync() reject configured HMAC-SHA256 providers that return digests not exactly 32 bytes', async () => {
