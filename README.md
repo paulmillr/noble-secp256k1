@@ -22,7 +22,6 @@ it was created for the article [Learning fast elliptic-curve cryptography](https
 > **noble-cryptography** — high-security, easily auditable set of contained cryptographic libraries and tools.
 
 - Zero or minimal dependencies
-- Highly readable TypeScript / JS code
 - PGP-signed releases and transparent NPM builds
 - All libraries:
   [ciphers](https://github.com/paulmillr/noble-ciphers),
@@ -30,8 +29,7 @@ it was created for the article [Learning fast elliptic-curve cryptography](https
   [hashes](https://github.com/paulmillr/noble-hashes),
   [post-quantum](https://github.com/paulmillr/noble-post-quantum),
   5kb [secp256k1](https://github.com/paulmillr/noble-secp256k1) /
-  [ed25519](https://github.com/paulmillr/noble-ed25519)
-- WASM version: [awasm-noble](https://github.com/paulmillr/awasm-noble)
+  [ed25519](https://github.com/paulmillr/noble-ed25519), wasm [awasm-noble](https://github.com/paulmillr/awasm-noble)
 - [Check out the homepage](https://paulmillr.com/noble/)
   for reading resources, documentation, and apps built with noble
 
