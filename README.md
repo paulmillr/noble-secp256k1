@@ -2,7 +2,7 @@
 
 Fastest 5KB JS implementation of secp256k1 signatures & ECDH.
 
-- ✍️ [ECDSA](https://en.wikipedia.org/wiki/Elliptic_Curve_Digital_Signature_Algorithm)
+- ✍️ ECDSA
   signatures compliant with [RFC6979](https://www.rfc-editor.org/rfc/rfc6979)
 - ➰ Schnorr
   signatures compliant with [BIP340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
@@ -11,8 +11,7 @@ Fastest 5KB JS implementation of secp256k1 signatures & ECDH.
 - 🪶 4.8KB (gzipped)
 
 The module is a sister project of [noble-curves](https://github.com/paulmillr/noble-curves).
-Use noble-secp256k1 if you need smaller attack surface & better auditability.
-Switch to noble-curves (drop-in) if you need features like MSM, DER encoding, custom point precomputes.
+Switch to drop-in noble-curves, if you need features like DER encoding or improved side-channel resistance.
 
 ### This library belongs to _noble_ cryptography
 
@@ -33,10 +32,6 @@ Switch to noble-curves (drop-in) if you need features like MSM, DER encoding, cu
 ## Usage
 
 > `npm install @noble/secp256k1`
-
-> `deno add jsr:@noble/secp256k1`
-
-We support all major platforms and runtimes. For React Native, additional polyfills are needed: see below.
 
 ```js
 import * as secp from '@noble/secp256k1';
@@ -274,71 +269,36 @@ const { bytesToHex, hexToBytes, concatBytes, mod, invert, randomBytes } = secp.e
 const { isValidSecretKey, isValidPublicKey, randomSecretKey } = secp.utils;
 const { Point } = secp;
 console.log(Point.CURVE(), Point.BASE);
-/*
-class Point {
-  static BASE: Point;
-  static ZERO: Point;
-  readonly X: bigint;
-  readonly Y: bigint;
-  readonly Z: bigint;
-  constructor(X: bigint, Y: bigint, Z: bigint);
-  static CURVE(): WeierstrassOpts<bigint>;
-  static fromAffine(ap: AffinePoint): Point;
-  static fromBytes(bytes: Bytes): Point;
-  static fromHex(hex: string): Point;
-  get x(): bigint;
-  get y(): bigint;
-  equals(other: Point): boolean;
-  is0(): boolean;
-  negate(): Point;
-  double(): Point;
-  add(other: Point): Point;
-  subtract(other: Point): Point;
-  multiply(n: bigint): Point;
-  multiplyUnsafe(scalar: bigint): Point;
-  toAffine(): AffinePoint;
-  assertValidity(): Point;
-  toBytes(isCompressed?: boolean): Bytes;
-  toHex(isCompressed?: boolean): string;
-}
-*/
 ```
 
 ## Security
 
-The module is production-ready.
+The module was initially audited at v1 by cure53 in Apr 2021:
+[PDF](https://cure53.de/pentest-report_noble-lib.pdf) (funded by [Umbra.cash](https://umbra.cash) & community).
 
 We cross-test against sister project [noble-curves](https://github.com/paulmillr/noble-curves), which was audited and provides improved security.
 
-- The current version has not been independently audited. It is a rewrite of v1, which has been audited by cure53 in Apr 2021:
-  [PDF](https://cure53.de/pentest-report_noble-lib.pdf) (funded by [Umbra.cash](https://umbra.cash) & community).
-- It's being fuzzed [in a separate repository](https://github.com/paulmillr/fuzzing)
+Since 3.3.0, it's being scanned by [Anthropic OSS Scanner](https://github.com/anthropics/oss-scanner).
 
 ### Constant-timeness
 
-We're targetting algorithmic constant time. _JIT-compiler_ and _Garbage Collector_ make "constant time"
-extremely hard to achieve [timing attack](https://en.wikipedia.org/wiki/Timing_attack) resistance
-in a scripting language. Which means _any other JS library can't have
-constant-timeness_. Even statically typed Rust, a language without GC,
-[makes it harder to achieve constant-time](https://www.chosenplaintext.ca/open-source/rust-timing-shield/security)
-for some cases. If your goal is absolute security, don't use any JS lib — including bindings to native ones.
-Use low-level libraries & languages.
+We're targeting algorithmic constant time. In JavaScript, the JIT compiler
+(and, to a lesser degree, the garbage collector) make it impossible to *guarantee*
+[timing attack](https://en.wikipedia.org/wiki/Timing_attack) resistance:
+the engine may introduce secret-dependent branches or representation changes
+regardless of how the source is written. This applies to every pure-JS
+implementation, including this one. Even compiled languages without GC, such as Rust,
+[can have constant-time code undone by the optimizer](https://www.chosenplaintext.ca/open-source/rust-timing-shield/security).
+If you need strong side-channel guarantees, use audited native implementations
+and keep in mind that JS cannot reliably zeroize secrets in memory.
 
 ### Supply chain security
 
-- **Commits** are signed with PGP keys to prevent forgery. Be sure to verify the commit signatures
-- **Releases** are made transparently through token-less GitHub CI and Trusted Publishing. Be sure to verify the [provenance logs](https://docs.npmjs.com/generating-provenance-statements) for authenticity.
+- **Commits** are signed with PGP keys to prevent forgery.
+- **Releases** are made transparently through token-less GitHub CI and Trusted Publishing.
 - **Rare releasing** is practiced to minimize the need for re-audits by end-users.
 - **Dependencies** are minimized and strictly pinned to reduce supply-chain risk.
-  - We use as few dependencies as possible.
-  - Version ranges are locked, and changes are checked with npm-diff.
 - **Dev dependencies** are excluded from end-user installs; they’re only used for development and build steps.
-
-For this package, there are 0 dependencies; and a few dev dependencies:
-
-- [noble-hashes](https://github.com/paulmillr/noble-hashes) provides cryptographic hashing functionality
-- jsbt is used for benchmarking / testing / build tooling and developed by the same author
-- prettier and typescript are used for code quality / ts compilation; @paulmillr/jsbt for property-based tests
 
 ### Randomness
 
@@ -348,95 +308,43 @@ which is considered a cryptographically secure PRNG.
 
 Browsers have had weaknesses in the past - and could again - but implementing a userspace CSPRNG is even worse, as there’s no reliable userspace source of high-quality entropy.
 
-### Quantum computers
+### Testing
 
-Cryptographically relevant quantum computer, if built, will allow to
-break elliptic curve cryptography (both ECDSA / EdDSA & ECDH) using Shor's algorithm.
+`npm install && npm run build && npm test` builds the code and runs the main suite.
 
-Consider switching to newer / hybrid algorithms, such as SPHINCS+. They are available in
-[noble-post-quantum](https://github.com/paulmillr/noble-post-quantum).
-
-NIST prohibits classical cryptography (RSA, DSA, ECDSA, ECDH) [after 2035](https://nvlpubs.nist.gov/nistpubs/ir/2024/NIST.IR.8547.ipd.pdf). Australian ASD prohibits it [after 2030](https://www.cyber.gov.au/resources-business-and-government/essential-cyber-security/ism/cyber-security-guidelines/guidelines-cryptography).
-
-## Upgrading
-
-### v2 to v3
-
-v3 brings the package closer to noble-curves v2.
-
-- Add Schnorr signatures
-- Most methods now expect Uint8Array, string hex inputs are prohibited
-- Add `keygen`, `keygenAsync` method
-- sign, verify: Switch to **prehashed messages**. Instead of
-  messageHash, the methods now expect unhashed message.
-  To bring back old behavior, use option `{prehash: false}`
-- sign, verify: Switch to **Uint8Array signatures** (format: 'compact') by default.
-- verify: **der format must be explicitly specified** in `{format: 'der'}`.
-  This reduces malleability
-- verify: **prohibit Signature-instance** signature. User must now always do
-  `signature.toBytes()`
-- Node v20.19 is now the minimum required version
-- Various small changes for types
-- etc: hashes are now set in `hashes` object. Also sha256 needs to be set now for `prehash: true`:
-
-```js
-import { etc, hashes } from '@noble/secp256k1';
-import { hmac } from '@noble/hashes/hmac.js';
-import { sha256 } from '@noble/hashes/sha2.js';
-// before
-etc.hmacSha256Sync = (key, ...messages) => hmac(sha256, key, etc.concatBytes(...messages));
-etc.hmacSha256Async = (key, ...messages) => Promise.resolve(etc.hmacSha256Sync(key, ...messages));
-// after
-hashes.hmacSha256 = (key, msg) => hmac(sha256, key, msg);
-hashes.sha256 = sha256;
-hashes.hmacSha256Async = async (key, msg) => hmac(sha256, key, msg);
-hashes.sha256Async = async (msg) => sha256(msg);
-```
-
-### v1 to v2
-
-v2 improves security and reduces attack surface.
-The goal of v2 is to provide minimum possible JS library which is safe and fast.
-
-- Disable some features to ensure 4x smaller than v1, 5KB bundle size:
-  - The features are now a part of [noble-curves](https://github.com/paulmillr/noble-curves),
-    **switch to curves if you need them**. Curves is drop-in replacement.
-  - DER encoding: toDERHex, toDERRawBytes, signing / verification of DER sigs
-  - Schnorr signatures
-  - Support for environments which don't support bigint literals
-  - Common.js support
-  - Support for node.js 18 and older without [shim](#usage)
-  - Using `utils.precompute()` for non-base point
-- `getPublicKey`
-  - now produce 33-byte compressed signatures by default
-  - to use old behavior, which produced 65-byte uncompressed keys, set
-    argument `isCompressed` to `false`: `getPublicKey(priv, false)`
-- `sign`
-  - is now sync; use `signAsync` for async version
-  - now returns `Signature` instance with `{ r, s, recovery }` properties
-  - `canonical` option was renamed to `lowS`
-  - `recovered` option has been removed because recovery bit is always returned now
-  - `der` option has been removed. There are 2 options:
-    1. Use compact encoding: `fromCompact`, `toBytes`, `toCompactHex`.
-       Compact encoding is simply a concatenation of 32-byte r and 32-byte s.
-    2. If you must use DER encoding, switch to noble-curves (see above).
-- `verify`
-  - `strict` option was renamed to `lowS`
-- `getSharedSecret`
-  - now produce 33-byte compressed signatures by default
-  - to use old behavior, which produced 65-byte uncompressed keys, set
-    argument `isCompressed` to `false`: `getSharedSecret(a, b, false)`
-- `recoverPublicKey(msg, sig, rec)` was changed to `sig.recoverPublicKey(msg)`
-- `number` type for private keys have been removed: use `bigint` instead
-- `Point` (2d xy) has been changed to `ProjectivePoint` (3d xyz)
-- `utils` were split into `utils` (same api as in noble-curves) and
-  `etc` (`hmacSha256Sync` and others)
+- **Reference vectors:** BIP-340 Schnorr, Wycheproof (`ecdsa_secp256k1_sha256`,
+  `ecdh_secp256k1`), RFC 6979 deterministic ECDSA and DER vectors, static vectors for points,
+  secret-key validity, tweaks (add / negate) and public-key recovery
+- **Daily coverage-guided fuzzing:** every day,
+  [noblefuzz](https://github.com/paulmillr/cryptofuzz/)
+  fuzzes the latest commit for ~2 hours. It is guided by branch coverage plus algorithm,
+  operation-combination and length-bucket features, mutates encoded keys, points and
+  signatures, and checks results against tiny-secp256k1 (WASM).
+  The corpus persists between runs; failures are saved as replayable reproducers
+- **Property-based tests:** seeded random keys, messages and aux randomness for
+  sign / verify / recover round-trips; BIP-340 signatures with bit flips, all-zero r or
+  all-ff s must fail; inputs wrapped in offset views with canary bytes to catch input
+  mutation and output aliasing
+- **Cross-checks:** against `node:crypto`: ECDH shared secrets, compressed public keys,
+  compact (IEEE-P1363) ECDSA both directions, accept/reject parity for mutated SEC1 public
+  keys and corrupted signatures
+- **Misuse & hardening:** prototype pollution of options, cross-realm (`node:vm`) objects,
+  typed-array subclasses spoofing `Uint8Array`, detached buffers, non-boolean flags,
+  TypeError / RangeError split, SHA-256 / HMAC providers returning wrong-length or reused
+  digests, async APIs copying inputs before the first `await`
+- **Regression tests:** strict SEC1 decoding for every prefix, low-S normalization,
+  `lift_x` bounds, Schnorr `s = 0`, recovery ids 2/3, verify / recover fail closed when the
+  double-scalar result is infinity
+- **Algebraic invariants:** group laws (identity, commutativity, doubling, mul by order,
+  inversion), ECDH commutativity, affine / bytes / hex point round-trips
+- **Sync/async parity:** `signAsync`, `verifyAsync`, `recoverPublicKeyAsync` and
+  `schnorr.signAsync` must match their sync versions
 
 ## Speed
 
     npm run bench
 
-Benchmarks measured with Apple M4. [noble-curves](https://github.com/paulmillr/noble-curves) enable faster performance.
+Benchmarks measured with Apple M4.
 
 ```
 keygen x 7,267 ops/sec @ 137μs/op
